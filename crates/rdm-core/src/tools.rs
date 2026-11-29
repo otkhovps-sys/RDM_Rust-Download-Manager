@@ -78,10 +78,10 @@ impl Tool {
     }
 }
 
-struct Source {
-    url: String,
-    sums_url: String,
-    asset: String,
+pub(crate) struct Source {
+    pub url: String,
+    pub sums_url: String,
+    pub asset: String,
 }
 
 /// Progress of a running installation, polled by the GUI.
@@ -224,7 +224,7 @@ impl Tools {
 }
 
 /// Downloads `source` to `dest` and checks it against the published SHA-256.
-async fn fetch_verified(
+pub(crate) async fn fetch_verified(
     client: &Client,
     source: &Source,
     dest: &Path,

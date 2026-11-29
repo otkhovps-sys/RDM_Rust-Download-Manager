@@ -46,6 +46,10 @@ pub struct Settings {
     pub background_image: Option<PathBuf>,
     /// How strongly the picture shows through, in percent.
     pub background_strength: u8,
+    /// Look for a newer RDM once a day.
+    pub check_updates: bool,
+    /// A version the user chose to skip; it is not offered again.
+    pub skipped_version: Option<String>,
 }
 
 impl Default for Settings {
@@ -73,6 +77,8 @@ impl Default for Settings {
             browser_setup_done: false,
             background_image: None,
             background_strength: 30,
+            check_updates: true,
+            skipped_version: None,
         }
     }
 }

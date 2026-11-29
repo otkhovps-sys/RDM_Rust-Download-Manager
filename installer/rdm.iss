@@ -13,7 +13,7 @@ AppId={{B6E2F7A4-6C1D-4E0B-9E55-2D8C5B7A91F3}
 AppName=RDM - Rust Download Manager
 AppVersion={#AppVersion}
 AppPublisher=RDM contributors
-AppPublisherURL=https://github.com/otkhovps-sys/rdm
+AppPublisherURL=https://github.com/otkhovps-sys/RDM_Rust-Download-Manager
 DefaultDirName={autopf}\RDM
 DefaultGroupName=RDM
 DisableProgramGroupPage=yes
@@ -67,12 +67,20 @@ Root: HKA; Subkey: "Software\Classes\magnet\shell\open\command"; ValueType: stri
 ; tools that are already there or on PATH are left alone.
 Filename: "{app}\rdm.exe"; Parameters: "--install-tools"; StatusMsg: "Downloading yt-dlp and ffmpeg (this can take a few minutes)..."; Flags: runasoriginaluser; Tasks: tools
 Filename: "{app}\rdm.exe"; Description: "Start RDM"; Flags: nowait postinstall skipifsilent
+; RDM updating itself runs this installer silently with /UPDATE=1: start
+; the new version again when done.
+Filename: "{app}\rdm.exe"; Flags: nowait runasoriginaluser; Check: IsUpdate
 
 [UninstallRun]
 ; RDM keeps running in the tray, which would lock rdm.exe.
 Filename: "{cmd}"; Parameters: "/C taskkill /IM rdm.exe /F"; Flags: runhidden; RunOnceId: "StopRDM"
 
 [Code]
+function IsUpdate: Boolean;
+begin
+  Result := ExpandConstant('{param:update|0}') = '1';
+end;
+
 // Same when upgrading: stop the running RDM before its files are replaced.
 // Unfinished downloads keep their progress and can be resumed afterwards.
 function PrepareToInstall(var NeedsRestart: Boolean): String;

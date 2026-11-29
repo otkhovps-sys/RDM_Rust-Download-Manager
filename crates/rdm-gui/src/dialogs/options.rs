@@ -177,6 +177,10 @@ impl OptionsDialog {
             &mut s.show_complete_dialog,
             "Show the \"Download complete\" dialog",
         );
+        ui.checkbox(
+            &mut s.check_updates,
+            "Check for new versions of RDM once a day",
+        );
         ui.add_space(6.0);
         ui.label("Background picture:");
         ui.horizontal(|ui| {

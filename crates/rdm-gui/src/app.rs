@@ -10,7 +10,7 @@ const LIST_REFRESH: Duration = Duration::from_millis(250);
 
 use egui::{Color32, RichText, Ui};
 use rdm_core::util::format_speed;
-use rdm_core::{Category, Download, DownloadId, Engine, Event, Status};
+use rdm_core::{Category, Download, DownloadId, Engine, Event, Status, Update, UpdateCheck};
 
 use crate::background::Background;
 use crate::dialogs::Dialogs;
@@ -38,6 +38,9 @@ pub enum Command {
     BrowserSetup,
     About,
     Credits,
+    CheckUpdate,
+    /// The installer of a new version is downloaded: close RDM and run it.
+    InstallUpdate(rdm_core::Update),
     Quit,
 }
 
@@ -83,6 +86,12 @@ pub struct RdmApp {
     tray: Option<Tray>,
     /// Set by "Exit": the next close request really ends the program.
     quit_requested: Option<Instant>,
+    /// A running automatic update check.
+    update_check: Option<UpdateCheck>,
+    /// When the next automatic update check is due.
+    next_update_check: Instant,
+    /// Installed as RDM exits.
+    pending_update: Option<Update>,
 }
 
 impl RdmApp {
@@ -125,6 +134,9 @@ impl RdmApp {
             background: Background::default(),
             tray,
             quit_requested: None,
+            update_check: None,
+            next_update_check: Instant::now(),
+            pending_update: None,
             filter: Filter {
                 group: Group::All,
                 category: None,
@@ -184,6 +196,11 @@ impl RdmApp {
             Command::About => self.dialogs.about = true,
             Command::Credits => self.dialogs.credits = true,
             Command::BrowserSetup => self.dialogs.open_browser_setup(),
+            Command::CheckUpdate => self.dialogs.check_update(engine),
+            Command::InstallUpdate(update) => {
+                self.pending_update = Some(update);
+                self.execute(ctx, Command::Quit);
+            }
             Command::Quit => {
                 self.quit_requested = Some(Instant::now());
                 ctx.send_viewport_cmd(egui::ViewportCommand::Close);
@@ -231,6 +248,44 @@ impl RdmApp {
                 }
                 Event::Failed(..) => {}
             }
+        }
+    }
+
+    /// Looks for a new version now and then (at most daily, see the engine),
+    /// unless the user turned that off.
+    fn auto_update_check(&mut self, ctx: &egui::Context) {
+        let settings = self.engine.settings();
+        if !settings.check_updates {
+            return;
+        }
+        if self.update_check.is_none() && Instant::now() >= self.next_update_check {
+            self.update_check = Some(self.engine.check_update(false));
+            self.next_update_check = Instant::now() + Duration::from_secs(6 * 3600);
+        }
+        let Some(check) = &mut self.update_check else {
+            return;
+        };
+        match check.try_take() {
+            None => ctx.request_repaint_after(Duration::from_millis(500)),
+            Some(result) => {
+                self.update_check = None;
+                if let Ok(Some(update)) = result
+                    && settings.skipped_version.as_deref() != Some(update.version.as_str())
+                {
+                    self.dialogs.offer_update(update);
+                }
+            }
+        }
+    }
+
+    /// Saves everything and, when an update is waiting, starts its installer
+    /// (which replaces RDM and starts the new version).
+    fn exit(&mut self) {
+        self.engine.shutdown();
+        if let Some(update) = self.pending_update.take()
+            && let Err(e) = self.engine.start_update_installer(&update)
+        {
+            eprintln!("rdm: could not start the update: {e}");
         }
     }
 
@@ -332,6 +387,9 @@ impl RdmApp {
                 }
             });
             ui.menu_button("Help", |ui| {
+                if ui.button("Check for updates...").clicked() {
+                    commands.push(Command::CheckUpdate);
+                }
                 if ui.button("Credits").clicked() {
                     commands.push(Command::Credits);
                 }
@@ -507,9 +565,12 @@ impl eframe::App for RdmApp {
             .quit_requested
             .is_some_and(|t| t.elapsed() > Duration::from_secs(2))
         {
-            self.engine.shutdown();
+            self.exit();
             std::process::exit(0);
         }
+        self.auto_update_check(ctx);
+        // Wake up now and then, also in the tray, for the daily update check.
+        ctx.request_repaint_after(Duration::from_secs(3600));
     }
 
     fn ui(&mut self, ui: &mut Ui, _frame: &mut eframe::Frame) {
@@ -559,7 +620,7 @@ impl eframe::App for RdmApp {
     }
 
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
-        self.engine.shutdown();
+        self.exit();
     }
 }
 

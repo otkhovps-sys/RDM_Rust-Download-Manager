@@ -57,6 +57,12 @@ up downloads, videos and audio from web pages.
   with per-connection details and *Download complete* dialog. Light and dark
   themes with matching icons, and an optional background picture
   (*Options → General*).
+- **Updates itself** - once a day RDM looks for a new release on GitHub
+  (*Help → Check for updates* asks right away; *Options → General* turns the
+  daily check off). On Windows *Update now* downloads the installer, checks
+  it against the release's `SHA256SUMS`, closes RDM, installs silently and
+  starts the new version; downloads keep their progress. On macOS and Linux
+  RDM opens the release page.
 - **Queue and speed limiter** - choose how many downloads run at once,
   connections per file and a global speed limit.
 - **Light** - a single native binary of a few MB, no runtime, no bundled
@@ -69,7 +75,7 @@ up downloads, videos and audio from web pages.
 ## Download
 
 Everything is on the
-[Releases page](https://github.com/otkhovps-sys/rdm/releases):
+[Releases page](https://github.com/otkhovps-sys/RDM_Rust-Download-Manager/releases):
 
 - **Windows installer** (`rdm-<version>-setup.exe`) - installs for the current
   user without administrator rights, adds Start menu and optional desktop
@@ -161,6 +167,7 @@ crates/rdm-core     download engine, no GUI code
   src/ytdlp.rs      video pages (YouTube, ...) through yt-dlp
   src/streams.rs    downloads the streams yt-dlp finds with RDM's own engine
   src/tools.rs      finds / installs the helper programs yt-dlp and ffmpeg
+  src/update.rs     checks GitHub for a newer RDM and fetches its installer
   src/probe.rs      asks the server for name, size and resume support
   src/limiter.rs    global speed limiter
 crates/rdm-gui      the desktop app (egui), binary name `rdm`

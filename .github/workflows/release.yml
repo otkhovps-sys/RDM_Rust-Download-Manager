@@ -183,6 +183,9 @@ jobs:
         with:
           path: artifacts
           merge-multiple: true
+      # RDM checks the installer it downloads for updating itself against this.
+      - name: Checksums
+        run: cd artifacts && sha256sum * > SHA256SUMS && cat SHA256SUMS
       - uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ env.TAG }}

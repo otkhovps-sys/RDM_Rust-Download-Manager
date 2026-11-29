@@ -8,6 +8,7 @@ mod delete;
 mod file_info;
 mod options;
 mod progress;
+mod update;
 
 use egui::{Align2, Context, Id};
 use rdm_core::{Download, DownloadId, Engine, RequestInfo, Settings};
@@ -20,6 +21,7 @@ use delete::DeleteConfirm;
 use file_info::{AddUrl, FileInfo};
 use options::OptionsDialog;
 use progress::Progress;
+use update::UpdateDialog;
 
 #[derive(Default)]
 pub struct Dialogs {
@@ -32,6 +34,7 @@ pub struct Dialogs {
     pub about: bool,
     pub credits: bool,
     browser: Option<BrowserSetup>,
+    update: Option<UpdateDialog>,
     next_id: u64,
 }
 
@@ -43,6 +46,18 @@ impl Dialogs {
 
     pub fn open_browser_setup(&mut self) {
         self.browser = Some(BrowserSetup::default());
+    }
+
+    /// "Help > Check for updates".
+    pub fn check_update(&mut self, engine: &Engine) {
+        self.update = Some(UpdateDialog::check(engine));
+    }
+
+    /// An automatic check found a newer RDM.
+    pub fn offer_update(&mut self, update: rdm_core::Update) {
+        if self.update.is_none() {
+            self.update = Some(UpdateDialog::available(update));
+        }
     }
 
     pub fn open_add_url(&mut self) {
@@ -132,6 +147,12 @@ impl Dialogs {
             && !dialog.show(ctx, engine)
         {
             self.options = None;
+        }
+
+        if let Some(dialog) = &mut self.update
+            && !dialog.show(ctx, engine, &mut commands)
+        {
+            self.update = None;
         }
 
         if self.about {

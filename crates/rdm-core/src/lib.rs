@@ -18,6 +18,7 @@ mod streams;
 mod tools;
 mod torrent;
 mod tuner;
+mod update;
 pub mod util;
 mod ytdlp;
 
@@ -26,10 +27,11 @@ pub use download::{
     Download, DownloadId, HlsProgress, Kind, PageOption, PageStreams, RequestInfo, Segment, Status,
     StreamPart, TorrentFile, TorrentMeta,
 };
-pub use engine::{Engine, Event, NewDownload, ProbeHandle};
+pub use engine::{Engine, Event, NewDownload, ProbeHandle, UpdateCheck};
 pub use error::{Error, Result};
 pub use probe::ProbeResult;
 pub use settings::{MAX_CONNECTIONS, Settings};
 pub use store::data_dir;
 pub use tools::{InstallHandle, Tool};
 pub use torrent::is_torrent_source;
+pub use update::{Update, current_version, is_newer};

@@ -43,6 +43,16 @@ impl Store {
         self.dir.join("torrents")
     }
 
+    /// Folder for a downloaded RDM installer.
+    pub fn updates_dir(&self) -> PathBuf {
+        self.dir.join("updates")
+    }
+
+    /// Touched after every automatic update check.
+    pub fn update_marker(&self) -> PathBuf {
+        self.dir.join("update.checked")
+    }
+
     /// Folder for helper programs RDM installed (yt-dlp, ffmpeg).
     pub fn tools_dir(&self) -> PathBuf {
         self.dir.join("tools")

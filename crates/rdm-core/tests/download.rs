@@ -604,3 +604,70 @@ fn page_that_needs_cookies() {
     assert!(error.to_string().contains("Sign in"), "{error}");
     engine.shutdown();
 }
+
+/// Finds a newer release, downloads its installer and checks the checksum.
+#[test]
+fn update_from_release_page() {
+    use sha2::{Digest, Sha256};
+    let installer = test_data(300_000);
+    let hash: String = Sha256::digest(installer.as_slice())
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect();
+    let port_cell = Arc::new(std::sync::OnceLock::<u16>::new());
+    let (cell, setup) = (port_cell.clone(), installer.clone());
+    let port = serve_routes(
+        move |path| {
+            let base = format!("http://127.0.0.1:{}", cell.get().unwrap());
+            match path {
+                "/latest" => Some(Arc::new(
+                    format!(
+                        r#"{{"tag_name":"v99.0.0","body":"New things","html_url":"{base}/page",
+                        "assets":[{{"name":"rdm-99.0.0-setup.exe","browser_download_url":"{base}/setup"}},
+                                  {{"name":"SHA256SUMS","browser_download_url":"{base}/sums"}}]}}"#
+                    )
+                    .into_bytes(),
+                )),
+                "/setup" => Some(setup.clone()),
+                "/sums" => Some(Arc::new(
+                    format!("{hash}  rdm-99.0.0-setup.exe\n").into_bytes(),
+                )),
+                _ => None,
+            }
+        },
+        false,
+        Arc::new(AtomicUsize::new(0)),
+    );
+    port_cell.set(port).unwrap();
+    let (engine, _) = engine("update");
+    // SAFETY: only this test reads the variable.
+    unsafe { std::env::set_var("RDM_UPDATE_URL", format!("http://127.0.0.1:{port}/latest")) };
+
+    let wait = |mut check: rdm_core::UpdateCheck| loop {
+        if let Some(result) = check.try_take() {
+            break result;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    };
+    let update = wait(engine.check_update(true))
+        .unwrap()
+        .expect("newer release");
+    assert_eq!(update.version, "99.0.0");
+    assert_eq!(update.notes, "New things");
+    // Automatic checks happen once a day.
+    assert!(wait(engine.check_update(false)).unwrap().is_none());
+
+    let handle = engine.download_update(&update);
+    let result = loop {
+        if let Some(result) = handle.result() {
+            break result;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    };
+    result.unwrap();
+    let file = rdm_core::data_dir()
+        .join("updates")
+        .join("rdm-99.0.0-setup.exe");
+    assert_eq!(std::fs::read(file).unwrap(), *installer);
+    engine.shutdown();
+}

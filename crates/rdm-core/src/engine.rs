@@ -16,6 +16,7 @@ use crate::limiter::Limiter;
 use crate::store::Store;
 use crate::tools::{InstallHandle, Tool, Tools};
 use crate::torrent::TorrentClient;
+use crate::update::{self, Update};
 use crate::util::{now_secs, sanitize_file_name, unique_file_name};
 use crate::{
     Category, Download, DownloadId, Error, Kind, PageOption, ProbeResult, RequestInfo, Result,
@@ -119,6 +120,20 @@ pub struct ProbeHandle(oneshot::Receiver<Result<ProbeResult>>);
 impl ProbeHandle {
     /// `None` while the server is still being asked.
     pub fn try_take(&mut self) -> Option<Result<ProbeResult>> {
+        match self.0.try_recv() {
+            Ok(result) => Some(result),
+            Err(oneshot::error::TryRecvError::Empty) => None,
+            Err(oneshot::error::TryRecvError::Closed) => Some(Err(Error::Cancelled)),
+        }
+    }
+}
+
+/// Result of [`Engine::check_update`], polled by the GUI without blocking.
+pub struct UpdateCheck(oneshot::Receiver<Result<Option<Update>>>);
+
+impl UpdateCheck {
+    /// `None` while GitHub is still being asked; then the newer release, if any.
+    pub fn try_take(&mut self) -> Option<Result<Option<Update>>> {
         match self.0.try_recv() {
             Ok(result) => Some(result),
             Err(oneshot::error::TryRecvError::Empty) => None,
@@ -247,6 +262,47 @@ impl Engine {
             task_handle.finish(result);
         });
         handle
+    }
+
+    /// Looks for a newer RDM in the background. Without `force` this is
+    /// skipped (answering "up to date") when the last check is less than a
+    /// day ago, so starting RDM often does not ask GitHub every time.
+    pub fn check_update(&self, force: bool) -> UpdateCheck {
+        let (tx, rx) = oneshot::channel();
+        let client = self.inner.client.clone();
+        let marker = self.inner.store.update_marker();
+        self.inner.handle.spawn(async move {
+            let recent = std::fs::metadata(&marker)
+                .and_then(|m| m.modified())
+                .is_ok_and(|at| at.elapsed().is_ok_and(|age| age < update::CHECK_INTERVAL));
+            let result = if recent && !force {
+                Ok(None)
+            } else {
+                let result = update::check(&client).await;
+                if result.is_ok() {
+                    let _ = tokio::fs::write(&marker, b"").await;
+                }
+                result
+            };
+            let _ = tx.send(result);
+        });
+        UpdateCheck(rx)
+    }
+
+    /// Downloads the installer of `update` in the background.
+    pub fn download_update(&self, update: &Update) -> InstallHandle {
+        let handle = InstallHandle::default();
+        let (client, update, task) = (self.inner.client.clone(), update.clone(), handle.clone());
+        let dir = self.inner.store.updates_dir();
+        self.inner.handle.spawn(async move {
+            task.finish(update::download(&client, &update, &dir, &task).await);
+        });
+        handle
+    }
+
+    /// Runs the downloaded installer; call it right before RDM exits.
+    pub fn start_update_installer(&self, update: &Update) -> Result<()> {
+        update::start_installer(update, &self.inner.store.updates_dir())
     }
 
     pub fn add(&self, new: NewDownload) -> DownloadId {
