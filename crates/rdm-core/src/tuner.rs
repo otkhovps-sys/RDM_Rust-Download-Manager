@@ -104,11 +104,19 @@ impl Tuner {
     /// when the caller was chosen; it has already been counted as gone.
     pub fn retire(&self) -> bool {
         let target = self.target();
-        self.alive
-            .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |alive| {
-                (alive > target).then(|| alive - 1)
-            })
-            .is_ok()
+        let mut alive = self.alive.load(Ordering::Relaxed);
+        while alive > target {
+            match self.alive.compare_exchange_weak(
+                alive,
+                alive - 1,
+                Ordering::Relaxed,
+                Ordering::Relaxed,
+            ) {
+                Ok(_) => return true,
+                Err(now) => alive = now,
+            }
+        }
+        false
     }
 
     /// The server answered "too many requests" or similar.
