@@ -137,6 +137,26 @@ impl TorrentMeta {
     }
 }
 
+/// The video and audio streams of a web page video, downloaded by RDM.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PageStreams {
+    /// Usually a video stream, then an audio stream.
+    pub parts: Vec<StreamPart>,
+    /// RDM's own downloader did not work for this page: yt-dlp does it all.
+    pub ytdlp_only: bool,
+}
+
+/// One stream of a web page video.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StreamPart {
+    /// yt-dlp's name for the stream, e.g. `137`.
+    pub format_id: String,
+    pub ext: String,
+    pub size: u64,
+    pub downloaded: u64,
+    pub segments: Vec<Segment>,
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct HlsProgress {
     pub total: usize,
@@ -165,6 +185,9 @@ pub struct Download {
     /// Chosen quality of a web page video.
     #[serde(default)]
     pub page: Option<PageOption>,
+    /// Streams of a web page video that RDM downloads itself.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub streams: Option<PageStreams>,
     pub request: RequestInfo,
     /// Unix timestamps (seconds).
     pub added_at: u64,
@@ -221,6 +244,7 @@ impl Download {
     pub(crate) fn reset_progress(&mut self) {
         self.downloaded = 0;
         self.segments.clear();
+        self.streams = None;
         if let Some(h) = &mut self.hls {
             h.done = 0;
         }

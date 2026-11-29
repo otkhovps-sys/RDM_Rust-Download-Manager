@@ -370,9 +370,10 @@ fn torrent_from_local_seeder() {
 /// format, installed (with an empty `ffmpeg`) into RDM's tools folder.
 #[cfg(unix)]
 const FAKE_YT_DLP: &str = r#"#!/bin/sh
-out=""; json=0; prev=""; cookies=0; url=""
+out=""; json=0; prev=""; cookies=0; url=""; select=0
 for a in "$@"; do
   [ "$prev" = "-o" ] && out="$a"
+  [ "$a" = "-f" ] && select=1
   [ "$a" = "--dump-single-json" ] && json=1
   [ "$a" = "--cookies" ] && cookies=1
   [ "$a" = "-U" ] && exit 0
@@ -380,6 +381,17 @@ for a in "$@"; do
 done
 case "$url" in *private*)
   if [ $cookies = 0 ]; then echo "ERROR: Sign in to confirm your age" >&2; exit 1; fi;;
+esac
+case "$url" in */native/*)
+  if [ $json = 1 ] && [ $select = 1 ]; then
+    base="http://127.0.0.1:${url##*/}"
+    echo '{"ext":"mp4","requested_formats":[
+      {"format_id":"137","protocol":"http","ext":"mp4","url":"'$base'/v","filesize":6291456,
+       "http_headers":{"User-Agent":"yt-dlp-UA","Accept":"*/*"},
+       "downloader_options":{"http_chunk_size":1048576}},
+      {"format_id":"140","protocol":"http","ext":"m4a","url":"'$base'/a"}]}'
+    exit 0
+  fi;;
 esac
 if [ $json = 1 ]; then
   echo '{"title":"My: Video?","formats":[
@@ -397,6 +409,18 @@ printf 'video-data' > "$file"
 echo "RDMFILE|$file"
 "#;
 
+/// Joins its inputs one after the other into the last argument.
+#[cfg(unix)]
+const FAKE_FFMPEG: &str = r#"#!/bin/sh
+out=""; prev=""; tmp="$(mktemp)"
+for a in "$@"; do
+  [ "$prev" = "-i" ] && cat "$a" >> "$tmp"
+  prev="$a"; out="$a"
+done
+[ -n "$out" ] && mv "$tmp" "$out"
+exit 0
+"#;
+
 #[cfg(unix)]
 fn install_fake_tools() {
     use std::os::unix::fs::PermissionsExt;
@@ -404,7 +428,7 @@ fn install_fake_tools() {
     INSTALLED.call_once(|| {
         let tools = rdm_core::data_dir().join("tools");
         std::fs::create_dir_all(&tools).unwrap();
-        for (name, content) in [("yt-dlp", FAKE_YT_DLP), ("ffmpeg", "#!/bin/sh\n")] {
+        for (name, content) in [("yt-dlp", FAKE_YT_DLP), ("ffmpeg", FAKE_FFMPEG)] {
             let path = tools.join(name);
             std::fs::write(&path, content).unwrap();
             std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
@@ -458,6 +482,61 @@ fn page_video_through_yt_dlp() {
     assert_eq!(d.file_name, "My_ Video_.mp4");
     assert_eq!(std::fs::read(d.path()).unwrap(), b"video-data");
     assert_eq!(d.size, Some(10));
+    engine.shutdown();
+}
+
+/// yt-dlp only finds the streams; RDM downloads them with several
+/// connections (in pieces where the site wants that) and ffmpeg joins them.
+#[cfg(unix)]
+#[test]
+fn page_video_streams_downloaded_by_rdm() {
+    let video = test_data(6 * 1024 * 1024);
+    let audio = test_data(2 * 1024 * 1024 + 7);
+    let connections = Arc::new(AtomicUsize::new(0));
+    let (v, a) = (video.clone(), audio.clone());
+    let port = serve_routes(
+        move |path| match path {
+            "/v" => Some(v.clone()),
+            "/a" => Some(a.clone()),
+            _ => None,
+        },
+        true,
+        connections.clone(),
+    );
+    let (engine, dir) = engine("native");
+    install_fake_tools();
+    let request = RequestInfo {
+        page: true,
+        ..Default::default()
+    };
+    let url = format!("https://video.example/native/{port}");
+    let probe = probe_now(&engine, &url, request.clone()).unwrap();
+    let mut new = NewDownload::from_probe(&probe, request, &engine.settings());
+    new.save_dir = dir.clone();
+    let id = engine.add(new);
+    let d = wait_for(&engine, id, |s| {
+        matches!(s, Status::Completed | Status::Failed(_))
+    });
+    assert_eq!(d.status, Status::Completed);
+    assert_eq!(d.file_name, "My_ Video_.mp4");
+    let mut joined = video.to_vec();
+    joined.extend_from_slice(&audio);
+    let got = std::fs::read(d.path()).unwrap();
+    assert!(
+        got == joined,
+        "wrong content: {} bytes, starts {:?}",
+        got.len(),
+        &got[..got.len().min(12)]
+    );
+    assert_eq!(d.size, Some(joined.len() as u64));
+    // Several connections, and the 6 MB video in 1 MB requests.
+    assert!(connections.load(Ordering::SeqCst) >= 8);
+    let leftovers: Vec<_> = std::fs::read_dir(&dir)
+        .unwrap()
+        .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+        .filter(|n| n.contains(".rdm-"))
+        .collect();
+    assert!(leftovers.is_empty(), "{leftovers:?}");
     engine.shutdown();
 }
 

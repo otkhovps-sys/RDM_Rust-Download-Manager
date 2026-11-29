@@ -121,6 +121,13 @@ fn row(ui: &mut egui::Ui, name: &str, value: &str) {
 
 fn status_text(d: &Download) -> String {
     match &d.status {
+        // RDM downloads the streams itself and picks the number of connections.
+        Status::Downloading if d.kind == Kind::Page && d.connections > 0 => {
+            format!(
+                "Receiving data... ({} connections, automatic)",
+                d.connections
+            )
+        }
         Status::Downloading if d.kind == Kind::Page => "Receiving data (yt-dlp)...".into(),
         Status::Downloading if d.kind == Kind::Torrent => {
             format!("Downloading from {} peers", d.connections)

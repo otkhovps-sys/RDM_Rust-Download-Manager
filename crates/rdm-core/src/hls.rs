@@ -19,6 +19,9 @@ use crate::{Error, HlsProgress, RequestInfo, Result};
 
 type Aes128CbcDec = cbc::Decryptor<aes::Aes128>;
 
+/// Most media segments fetched at the same time.
+const MAX_PARALLEL: usize = 32;
+
 pub(crate) struct Playlist {
     pub segments: Vec<MediaSegment>,
     /// fMP4 initialization section (`#EXT-X-MAP`).
@@ -114,7 +117,10 @@ pub(crate) async fn run(
     }
 
     let keys = Arc::new(fetch_keys(&ctx, &req, &playlist, &mut cancel).await?);
-    dl.lock().unwrap().connections = ctx.connections;
+    // Every running request holds a whole media segment in memory, so a
+    // huge connection count is capped here.
+    let parallel = ctx.connections.min(MAX_PARALLEL);
+    dl.lock().unwrap().connections = parallel;
     // `buffered` runs several requests at once but yields them in order.
     let segment_cancel = cancel.clone();
     let mut parts = stream::iter(playlist.segments.into_iter().skip(start))
@@ -123,7 +129,7 @@ pub(crate) async fn run(
             let cancel = segment_cancel.clone();
             async move { fetch_segment(&ctx, &req, &segment, &keys, cancel).await }
         })
-        .buffered(ctx.connections);
+        .buffered(parallel);
 
     let result = loop {
         let next = tokio::select! {

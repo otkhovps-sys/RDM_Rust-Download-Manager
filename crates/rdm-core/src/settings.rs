@@ -9,6 +9,9 @@ const DEFAULT_CAPTURE_TYPES: &str = "3gp 7z aac ace aif apk arj asf avi bin bz2 
 flv gz gzip img iso jar lzh m4a m4v mkv mov mp3 mp4 mpeg mpg msi msu ogg opus pdf pkg ppt pptx \
 qt r00 r01 rar rm rmvb rpm sit tar tgz tif torrent ts wav webm wma wmv xz z zip zst";
 
+/// Most connections a direct file download may use.
+pub const MAX_CONNECTIONS: usize = 256;
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
@@ -16,7 +19,8 @@ pub struct Settings {
     pub download_dir: PathBuf,
     /// Save each category in its own sub folder (`Downloads/Video`, ...).
     pub category_subfolders: bool,
-    /// Connections per download.
+    /// Connections per direct file download. Videos on web pages pick
+    /// their number of connections by themselves.
     pub connections: usize,
     /// Downloads running at the same time; the rest wait in the queue.
     pub max_active: usize,
@@ -89,7 +93,7 @@ impl Settings {
 
     /// Keeps numbers in sane ranges after the user edited them.
     pub(crate) fn normalized(mut self) -> Self {
-        self.connections = self.connections.clamp(1, 32);
+        self.connections = self.connections.clamp(1, MAX_CONNECTIONS);
         self.max_active = self.max_active.clamp(1, 20);
         self.max_retries = self.max_retries.min(100);
         self.background_strength = self.background_strength.min(100);

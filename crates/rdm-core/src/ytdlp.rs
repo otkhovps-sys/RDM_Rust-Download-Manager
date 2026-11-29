@@ -19,6 +19,8 @@ use crate::{Download, Error, Kind, PageOption, ProbeResult, RequestInfo, Result}
 
 /// One line per progress update: `RDM|downloaded|total|estimate`.
 const PROGRESS: &str = "download:RDM|%(progress.downloaded_bytes)s|%(progress.total_bytes)s|%(progress.total_bytes_estimate)s";
+/// Pieces of a split stream (HLS, DASH) yt-dlp fetches at the same time.
+const FRAGMENTS: usize = 8;
 /// Printed once with the final file path.
 const DONE: &str = "after_move:RDMFILE|%(filepath)s";
 
@@ -205,8 +207,19 @@ async fn dump_info(
     req: &RequestInfo,
     cookies: Option<&CookieFile>,
 ) -> Result<Info> {
+    dump_json(ytdlp, url, req, cookies, &[]).await
+}
+
+/// Runs yt-dlp in "describe, do not download" mode.
+pub(crate) async fn dump_json<T: serde::de::DeserializeOwned>(
+    ytdlp: &Path,
+    url: &str,
+    req: &RequestInfo,
+    cookies: Option<&CookieFile>,
+    extra: &[String],
+) -> Result<T> {
     let mut command = hidden(Command::new(ytdlp));
-    command.args(header_args(req)).args([
+    command.args(header_args(req)).args(extra).args([
         "--dump-single-json",
         "--no-playlist",
         "--no-warnings",
@@ -233,7 +246,7 @@ async fn dump_info(
 
 /// The browser's cookies written to a private temporary file for yt-dlp;
 /// the file is deleted when this value is dropped.
-struct CookieFile(PathBuf);
+pub(crate) struct CookieFile(PathBuf);
 
 impl CookieFile {
     async fn create(req: &RequestInfo) -> Option<Self> {
@@ -352,7 +365,7 @@ fn header_args(req: &RequestInfo) -> Vec<String> {
 }
 
 /// yt-dlp arguments that select `option`.
-fn format_args(option: &PageOption, ffmpeg: bool) -> Vec<String> {
+pub(crate) fn format_args(option: &PageOption, ffmpeg: bool) -> Vec<String> {
     let limit = option
         .height
         .map(|h| format!("[height<={h}]"))
@@ -388,6 +401,19 @@ pub(crate) async fn run(
 ) -> Result<()> {
     let ytdlp = ctx.tools.require(Tool::YtDlp)?;
     let ffmpeg = ctx.tools.find(Tool::Ffmpeg);
+
+    // Usually RDM downloads the streams yt-dlp finds itself, with several
+    // connections; yt-dlp alone uses a single one for them.
+    match crate::streams::download(&ctx, &dl, &cancel, &ytdlp, ffmpeg.as_deref()).await {
+        Ok(true) => return Ok(()),
+        Ok(false) => {}
+        // Stopped, or a network or disk problem yt-dlp would hit as well:
+        // the next try continues where this one ended.
+        Err(e @ (Error::Cancelled | Error::Http(_) | Error::Io(_))) => return Err(e),
+        // Something about this page RDM's own downloader cannot handle.
+        Err(_) => crate::streams::give_up(&dl).await,
+    }
+
     let (url, option, dir, stem, request) = {
         let d = dl.lock().unwrap();
         let option = d
@@ -423,7 +449,7 @@ pub(crate) async fn run(
             DONE,
         ])
         .args(format_args(&option, ffmpeg.is_some()))
-        .args(["-N", &ctx.connections.clamp(1, 16).to_string()])
+        .args(["-N", &FRAGMENTS.to_string()])
         .arg("-o")
         // `%` starts a template field in yt-dlp, so it is doubled in the name.
         .arg(dir.join(format!("{}.%(ext)s", stem.replace('%', "%%"))));
@@ -456,7 +482,6 @@ pub(crate) async fn run(
         text
     });
 
-    dl.lock().unwrap().connections = 1;
     let mut lines = BufReader::new(child.stdout.take().expect("piped")).lines();
     let mut progress = Progress::default();
     loop {
@@ -533,22 +558,25 @@ pub(crate) async fn remove_temp_files(d: &Download) {
     };
     while let Ok(Some(entry)) = entries.next_entry().await {
         let name = entry.file_name().to_string_lossy().into_owned();
-        let temporary =
-            name.ends_with(".part") || name.ends_with(".ytdl") || name.contains(".part-Frag");
+        let temporary = name.ends_with(".part")
+            || name.ends_with(".ytdl")
+            || name.contains(".part-Frag")
+            || name.ends_with(".rdm-part")
+            || name.ends_with(".rdm-merge");
         if name.starts_with(&prefix) && temporary {
             let _ = tokio::fs::remove_file(entry.path()).await;
         }
     }
 }
 
-fn stem(file_name: &str) -> &str {
+pub(crate) fn stem(file_name: &str) -> &str {
     file_name
         .rsplit_once('.')
         .map_or(file_name, |(stem, _)| stem)
 }
 
 /// The last `ERROR:` line yt-dlp wrote, without the prefix.
-fn last_error(stderr: &str) -> String {
+pub(crate) fn last_error(stderr: &str) -> String {
     stderr
         .lines()
         .rev()

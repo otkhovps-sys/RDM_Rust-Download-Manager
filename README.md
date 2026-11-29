@@ -10,7 +10,16 @@ up downloads, videos and audio from web pages.
 - **Multi-connection downloads** - files are split into segments that download
   in parallel. When a connection finishes early it takes over half of the
   largest remaining segment (dynamic segmentation), so every connection stays
-  busy until the end.
+  busy until the end. Direct files use as many connections as you choose (1
+  to 256).
+- **Smart connections for videos** - on video sites yt-dlp only finds the
+  video and audio streams; RDM downloads them itself and picks the number of
+  connections on its own. It starts with 4, doubles them while the download
+  gets clearly faster, steps back when more connections bring nothing, and
+  halves them at once when the site answers "too many requests" (at most 32).
+  ffmpeg then joins picture and sound without re-encoding. Pages where this
+  does not work (split HLS/DASH streams, signed-in pages, MP3 conversion) are
+  left to yt-dlp as before.
 - **Pause / resume** - also after closing RDM or restarting the computer, for
   every server that supports range requests. Broken connections are retried
   automatically.
@@ -49,7 +58,7 @@ up downloads, videos and audio from web pages.
   themes with matching icons, and an optional background picture
   (*Options → General*).
 - **Queue and speed limiter** - choose how many downloads run at once,
-  connections per download and a global speed limit.
+  connections per file and a global speed limit.
 - **Light** - a single native binary of a few MB, no runtime, no bundled
   browser engine. Idle CPU use is zero.
 
@@ -146,9 +155,11 @@ cargo test
 crates/rdm-core     download engine, no GUI code
   src/engine.rs     queue, scheduling, persistence, public API
   src/http.rs       multi-connection segmented HTTP downloader
+  src/tuner.rs      picks the number of connections for video streams
   src/hls.rs        HLS (.m3u8) downloader with AES-128 support
   src/torrent.rs    BitTorrent downloads (librqbit)
   src/ytdlp.rs      video pages (YouTube, ...) through yt-dlp
+  src/streams.rs    downloads the streams yt-dlp finds with RDM's own engine
   src/tools.rs      finds / installs the helper programs yt-dlp and ffmpeg
   src/probe.rs      asks the server for name, size and resume support
   src/limiter.rs    global speed limiter
@@ -169,7 +180,8 @@ installer/rdm.iss   Windows installer (Inno Setup)
 ## Tiếng Việt
 
 RDM là trình quản lý tải xuống miễn phí, mã nguồn mở, viết bằng Rust, giao
-diện và cách dùng giống IDM: tải đa luồng (chia nhiều kết nối), tạm dừng /
+diện và cách dùng giống IDM: tải đa luồng (tệp trực tiếp tới 256 kết nối,
+video tự chọn số kết nối phù hợp), tạm dừng /
 tiếp tục, phân loại tệp, hàng đợi, giới hạn tốc độ, tải torrent (magnet, tệp
 `.torrent`, chọn từng tệp), tải video YouTube và nhiều trang khác (chọn chất
 lượng, qua yt-dlp), chạy ngầm dưới khay hệ thống và tiện ích trình duyệt tự

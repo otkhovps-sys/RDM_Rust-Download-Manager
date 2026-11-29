@@ -74,8 +74,11 @@ impl OptionsDialog {
             .num_columns(2)
             .spacing([12.0, 8.0])
             .show(ui, |ui| {
-                ui.label("Connections per download:");
-                ui.add(egui::Slider::new(&mut s.connections, 1..=32));
+                ui.label("Connections per file:");
+                ui.add(
+                    egui::Slider::new(&mut s.connections, 1..=rdm_core::MAX_CONNECTIONS)
+                        .logarithmic(true),
+                );
                 ui.end_row();
                 ui.label("Simultaneous downloads:");
                 ui.add(egui::Slider::new(&mut s.max_active, 1..=20));
@@ -95,6 +98,16 @@ impl OptionsDialog {
                 ui.end_row();
             });
         ui.add_space(8.0);
+        if s.connections > 32 {
+            ui.colored_label(
+                ui.visuals().warn_fg_color,
+                "Many servers allow only a few connections and may block you for more.",
+            );
+        }
+        ui.weak(
+            "Videos from web pages choose their number of connections by themselves: \
+             RDM adds connections while the download gets faster.",
+        );
         ui.weak(
             "New values apply to downloads started from now on. The speed limit applies at once.",
         );

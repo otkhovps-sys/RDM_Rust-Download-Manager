@@ -283,6 +283,7 @@ impl Engine {
             hls: None,
             torrent: new.torrent,
             page: new.page,
+            streams: None,
             request: new.request,
             added_at: now_secs(),
             last_try: None,
