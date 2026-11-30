@@ -176,7 +176,12 @@ impl RdmApp {
                 engine.remove(&done, false);
             }
             Command::Redownload(id) => engine.redownload(id),
-            Command::ShowProgress(id) => self.dialogs.show_progress(id),
+            Command::ShowProgress(id) => {
+                // A download added a moment ago must be in the list before
+                // its window is drawn.
+                self.list_taken = None;
+                self.dialogs.show_progress(id);
+            }
             Command::OpenFile(id) => {
                 if let Some(d) = engine.get(id) {
                     let _ = open::that_detached(d.path());
@@ -559,6 +564,12 @@ impl eframe::App for RdmApp {
         // Keeps the tray tooltip current while downloads run in the background.
         if self.downloads.iter().any(|d| d.status.is_active()) {
             ctx.request_repaint_after(Duration::from_secs(1));
+        }
+        // Progress windows stay up while the main window is in the tray;
+        // they are drawn together with it, so ask for that frame.
+        if self.dialogs.has_progress() && !ctx.input(|i| i.viewport().visible().unwrap_or(true)) {
+            ctx.send_viewport_cmd(egui::ViewportCommand::RequestPaintWhileHidden);
+            ctx.request_repaint_after(LIST_REFRESH);
         }
         // "Exit" must work even if the hidden window ignores the close request.
         if self
